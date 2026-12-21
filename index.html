@@ -1,215 +1,273 @@
-<!DOCTYPE html>
-<html lang="vi">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<title>Bib Finish Logger</title>
-<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
-<style>
-:root{--bg:#0f1115;--card:#1a1d24;--tx:#f2f4f8;--mut:#8b93a5;--ac:#2dd4bf;--bad:#f87171;--ok:#4ade80}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--tx);font:15px -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 10px env(safe-area-inset-bottom)}
-h1{font-size:17px;margin:10px 0}
-.cam{position:relative;background:#000;border-radius:12px;overflow:hidden}
-video{width:100%;display:block}
-.band{position:absolute;left:0;right:0;border-top:2px solid var(--ac);border-bottom:2px solid var(--ac);background:rgba(45,212,191,.12);pointer-events:none}
-.card{background:var(--card);border-radius:12px;padding:10px;margin:10px 0}
-.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
-label{font-size:12px;color:var(--mut);display:block}
-input[type=text],input[type=number]{width:100%;background:#0f1115;border:1px solid #2a2f3a;color:var(--tx);border-radius:8px;padding:8px;font-size:15px}
-input[type=range]{width:100%}
-button{background:var(--ac);color:#04201c;border:0;border-radius:10px;padding:11px 14px;font-weight:600;font-size:15px}
-button.sec{background:#2a2f3a;color:var(--tx)}
-button.bad{background:var(--bad);color:#2a0606}
-.grow{flex:1;min-width:120px}
-#status{font-size:12px;color:var(--mut)}
-table{width:100%;border-collapse:collapse}
-td,th{padding:6px 4px;text-align:left;border-bottom:1px solid #2a2f3a;font-variant-numeric:tabular-nums}
-th{font-size:12px;color:var(--mut)}
-.big{font-size:20px;font-weight:700}
-.sent{color:var(--ok)}.pend{color:#fbbf24}
-</style>
-</head>
-<body>
-<h1>🏁 Bib Finish Logger</h1>
+{\rtf1\ansi\ansicpg1252\cocoartf2761
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fswiss\fcharset0 Helvetica;}
+{\colortbl;\red255\green255\blue255;}
+{\*\expandedcolortbl;;}
+\paperw11900\paperh16840\margl1440\margr1440\vieww11520\viewh8400\viewkind0
+\pard\tx720\tx1440\tx2160\tx2880\tx3600\tx4320\tx5040\tx5760\tx6480\tx7200\tx7920\tx8640\pardirnatural\partightenfactor0
 
-<div class="cam">
-  <video id="v" playsinline muted autoplay></video>
-  <div class="band" id="band"></div>
-</div>
-<div id="status">Chưa bật camera</div>
-
-<div class="row">
-  <button id="btnStart" class="grow">▶ Bắt đầu</button>
-  <button id="btnStop" class="sec grow">⏸ Dừng</button>
-</div>
-
-<div class="card">
-  <div class="row">
-    <div class="grow"><label>Vị trí dải quét (từ trên xuống)</label><input type="range" id="top" min="0" max="90" value="30"></div>
-    <div class="grow"><label>Độ cao dải quét</label><input type="range" id="hgt" min="10" max="100" value="45"></div>
-  </div>
-  <div class="row">
-    <div class="grow"><label>Độ tin cậy tối thiểu (%)</label><input type="number" id="conf" value="60"></div>
-    <div class="grow"><label>Số khung xác nhận</label><input type="number" id="need" value="2" min="1"></div>
-  </div>
-  <div class="row">
-    <div class="grow"><label>Dải bib hợp lệ (vd 1-2000, để trống = tất cả)</label><input type="text" id="range" placeholder="1-2000"></div>
-    <div class="grow"><label>Số chữ số (min-max)</label><input type="text" id="len" value="2-5"></div>
-  </div>
-  <div class="row">
-    <div style="width:100%"><label>Link Google Apps Script (Web app URL)</label><input type="text" id="url" placeholder="https://script.google.com/macros/s/.../exec"></div>
-    <div class="grow"><label>Tên thiết bị / vạch</label><input type="text" id="dev" value="Finish-1"></div>
-  </div>
-</div>
-
-<div class="card">
-  <div class="row"><span class="big" id="count">0</span><span style="color:var(--mut)">bib đã ghi</span>
-    <span style="flex:1"></span>
-    <button class="sec" id="btnSend">Gửi lại Sheet</button>
-    <button class="sec" id="btnCsv">CSV</button>
-  </div>
-  <div class="row">
-    <input type="text" id="manual" inputmode="numeric" placeholder="Thêm bib thủ công" class="grow">
-    <button id="btnAdd">Thêm</button>
-  </div>
-  <table><thead><tr><th>#</th><th>Bib</th><th>Giờ</th><th>Tin cậy</th><th>Sheet</th><th></th></tr></thead><tbody id="log"></tbody></table>
-  <div class="row"><button class="bad" id="btnClear">Xóa toàn bộ</button></div>
-</div>
-
-<canvas id="c" style="display:none"></canvas>
-
-<script>
-const $ = id => document.getElementById(id);
-const v = $('v'), cv = $('c'), ctx = cv.getContext('2d', {willReadFrequently:true});
-let worker=null, running=false, busy=false, stream=null, wake=null;
-let records = []; // {bib,t,conf,sent}
-const cand = {};  // bib -> {hits,t,conf}
-
-// ---- lưu cấu hình / dữ liệu ----
-function safeGet(k){try{return localStorage.getItem(k)}catch(e){return null}}
-function safeSet(k,val){try{localStorage.setItem(k,val)}catch(e){}}
-['url','dev','range','len','conf','need','top','hgt'].forEach(id=>{
-  const s=safeGet('cfg_'+id); if(s!==null) $(id).value=s;
-  $(id).addEventListener('input',()=>{safeSet('cfg_'+id,$(id).value); if(id==='top'||id==='hgt') drawBand();});
-});
-try{records=JSON.parse(safeGet('records')||'[]')}catch(e){records=[]}
-function save(){safeSet('records',JSON.stringify(records))}
-
-function drawBand(){
-  const t=+$('top').value, h=Math.min(+$('hgt').value,100-t);
-  $('band').style.top=t+'%'; $('band').style.height=h+'%';
+\f0\fs24 \cf0 <!DOCTYPE html>\
+<html lang="vi">\
+<head>\
+  <meta charset="UTF-8" />\
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />\
+  <title>Auto BIB Finish Line</title>\
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>\
+  <style>\
+    * \{ box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; \}\
+    body \{ margin: 0; background: #0b0f17; color: #f8fafc; \}\
+    .bar \{\
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;\
+      padding: 10px; background: #111827; border-bottom: 1px solid #1f2937;\
+    \}\
+    input, button \{\
+      padding: 8px 10px; border-radius: 8px; border: 1px solid #374151;\
+      background: #1f2937; color: #fff; font-size: 14px;\
+    \}\
+    input \{ flex: 1; min-width: 200px; \}\
+    button.primary \{ background: #2563eb; border-color: #3b82f6; font-weight: 600; \}\
+    button.stop \{ background: #dc2626; border-color: #ef4444; \}\
+    .stage-wrap \{\
+      position: relative; width: 100%; max-width: 960px; margin: 0 auto;\
+      background: #000; overflow: hidden;\
+    \}\
+    video \{ display: none; \}\
+    canvas \{ width: 100%; height: auto; display: block; \}\
+    .log \{\
+      max-width: 960px; margin: 10px auto; padding: 0 10px 24px;\
+      font-size: 13px; line-height: 1.5;\
+    \}\
+    .item \{\
+      padding: 6px 10px; margin-bottom: 6px; border-radius: 8px;\
+      background: #111827; border-left: 4px solid #22c55e;\
+    \}\
+    .item.warn \{ border-left-color: #f59e0b; \}\
+  </style>\
+</head>\
+<body>\
+  <div class="bar">\
+    <input id="gasUrl" type="url" placeholder="D\'e1n URL Web App Google Apps Script (.../exec)" />\
+    <button id="btnStart" class="primary">B\uc0\u7853 t t\u7921  \u273 \u7897 ng</button>\
+    <button id="btnStop" class="stop" disabled>D\uc0\u7915 ng</button>\
+    <label style="font-size:13px;">V\uc0\u7841 ch Y (%): <input id="linePct" type="number" value="62" min="20" max="90" style="width:68px;min-width:0;"></label>\
+  </div>\
+\
+  <div class="stage-wrap">\
+    <video id="video" playsinline muted></video>\
+    <canvas id="canvas"></canvas>\
+  </div>\
+\
+  <div class="log" id="log"></div>\
+\
+  <script>\
+    const video = document.getElementById('video');\
+    const canvas = document.getElementById('canvas');\
+    const ctx = canvas.getContext('2d', \{ willReadFrequently: true \});\
+    const gasUrlEl = document.getElementById('gasUrl');\
+    const linePctEl = document.getElementById('linePct');\
+    const logEl = document.getElementById('log');\
+\
+    const workCanvas = document.createElement('canvas');\
+    const workCtx = workCanvas.getContext('2d', \{ willReadFrequently: true \});\
+\
+    let stream = null;\
+    let rafId = null;\
+    let running = false;\
+    let prevGray = null;\
+    let busyOcr = false;\
+    let lastTriggerMs = 0;\
+    let lastBoxes = [];\
+\
+    gasUrlEl.value = localStorage.getItem('bib_gas_url') || '';\
+    gasUrlEl.addEventListener('change', () => localStorage.setItem('bib_gas_url', gasUrlEl.value.trim()));\
+\
+    function addLog(text, warn = false) \{\
+      const div = document.createElement('div');\
+      div.className = 'item' + (warn ? ' warn' : '');\
+      div.textContent = `$\{new Date().toLocaleTimeString('vi-VN')\} \'97 $\{text\}`;\
+      logEl.prepend(div);\
+    \}\
+\
+    async function start() \{\
+      const url = gasUrlEl.value.trim();\
+      if (!url) \{\
+        alert('Nh\uc0\u7853 p URL Web App Google Apps Script tr\u432 \u7899 c.');\
+        return;\
+      \}\
+      stream = await navigator.mediaDevices.getUserMedia(\{\
+        video: \{\
+          facingMode: \{ ideal: 'environment' \},\
+          width: \{ ideal: 1920 \},\
+          height: \{ ideal: 1080 \}\
+        \},\
+        audio: false\
+      \});\
+      video.srcObject = stream;\
+      await video.play();\
+\
+      canvas.width = video.videoWidth || 1280;\
+      canvas.height = video.videoHeight || 720;\
+      workCanvas.width = 320;\
+      workCanvas.height = 180;\
+\
+      running = true;\
+      document.getElementById('btnStart').disabled = true;\
+      document.getElementById('btnStop').disabled = false;\
+      addLog('\uc0\u272 \'e3 b\u7853 t camera t\u7921  \u273 \u7897 ng t\u7841 i v\u7841 ch \u273 \'edch.');\
+      loop();\
+    \}\
+\
+    function stop() \{\
+      running = false;\
+      if (rafId) cancelAnimationFrame(rafId);\
+      if (stream) stream.getTracks().forEach(t => t.stop());\
+      document.getElementById('btnStart').disabled = false;\
+      document.getElementById('btnStop').disabled = true;\
+      addLog('\uc0\u272 \'e3 d\u7915 ng.');\
+    \}\
+\
+    function detectMotionBoxes() \{\
+      workCtx.drawImage(video, 0, 0, workCanvas.width, workCanvas.height);\
+      const frame = workCtx.getImageData(0, 0, workCanvas.width, workCanvas.height).data;\
+      const gray = new Uint8Array(workCanvas.width * workCanvas.height);\
+\
+      for (let i = 0, p = 0; i < frame.length; i += 4, p++) \{\
+        gray[p] = (frame[i] * 77 + frame[i + 1] * 150 + frame[i + 2] * 29) >> 8;\
+      \}\
+\
+      if (!prevGray) \{\
+        prevGray = gray;\
+        return [];\
+      \}\
+\
+      const w = workCanvas.width;\
+      const h = workCanvas.height;\
+      const lineY = Math.floor((Number(linePctEl.value) / 100) * h);\
+      const bandTop = Math.max(0, lineY - 14);\
+      const bandBot = Math.min(h - 1, lineY + 14);\
+\
+      const activeCols = new Array(w).fill(0);\
+      for (let y = bandTop; y <= bandBot; y++) \{\
+        const rowOffset = y * w;\
+        for (let x = 0; x < w; x++) \{\
+          const idx = rowOffset + x;\
+          if (Math.abs(gray[idx] - prevGray[idx]) > 28) activeCols[x]++;\
+        \}\
+      \}\
+      prevGray = gray;\
+\
+      const boxes = [];\
+      let inSeg = false;\
+      let startX = 0;\
+      for (let x = 0; x < w; x++) \{\
+        const hit = activeCols[x] >= 5;\
+        if (hit && !inSeg) \{ inSeg = true; startX = x; \}\
+        else if (!hit && inSeg) \{\
+          inSeg = false;\
+          if (x - startX >= 10) \{\
+            const sx = startX / w;\
+            const sw = (x - startX) / w;\
+            boxes.push(\{\
+              x: Math.max(0, (sx - 0.02) * canvas.width),\
+              y: Math.max(0, ((Number(linePctEl.value) / 100) - 0.20) * canvas.height),\
+              w: Math.min(canvas.width, (sw + 0.04) * canvas.width),\
+              h: 0.22 * canvas.height\
+            \});\
+          \}\
+        \}\
+      \}\
+      return boxes.slice(0, 4);\
+    \}\
+\
+    async function processTrigger(boxes) \{\
+      busyOcr = true;\
+      const now = Date.now();\
+      const targetBox = boxes[0];\
+\
+      const cropCanvas = document.createElement('canvas');\
+      const cw = Math.max(120, Math.floor(targetBox.w));\
+      const ch = Math.max(60, Math.floor(targetBox.h));\
+      cropCanvas.width = cw;\
+      cropCanvas.height = ch;\
+      const cctx = cropCanvas.getContext('2d');\
+      cctx.drawImage(canvas, targetBox.x, targetBox.y, targetBox.w, targetBox.h, 0, 0, cw, ch);\
+\
+      const imageBase64 = cropCanvas.toDataURL('image/jpeg', 0.72);\
+      let bib = 'UNKNOWN';\
+      let confidence = 0;\
+\
+      try \{\
+        const res = await Tesseract.recognize(cropCanvas, 'eng', \{\
+          tessedit_char_whitelist: '0123456789'\
+        \});\
+        const rawDigits = (res.data.text || '').replace(/\\D+/g, '').slice(0, 5);\
+        confidence = Math.round(res.data.confidence || 0);\
+        if (rawDigits.length >= 1) bib = rawDigits;\
+      \} catch (e) \{\
+        addLog('L\uc0\u7895 i OCR: ' + e.message, true);\
+      \}\
+\
+      const status = (bib !== 'UNKNOWN' && confidence >= 65) ? 'AUTO' : 'CAN_KIEM_TRA';\
+\
+      try \{\
+        const resp = await fetch(gasUrlEl.value.trim(), \{\
+          method: 'POST',\
+          headers: \{ 'Content-Type': 'text/plain;charset=utf-8' \},\
+          body: JSON.stringify(\{\
+            timestamp_ms: now,\
+            bib,\
+            confidence,\
+            status,\
+            dedup_window_ms: 4000,\
+            device_id: 'iPhone13ProMax',\
+            image_base64: imageBase64\
+          \})\
+        \});\
+        const out = await resp.json();\
+        if (out.skipped) \{\
+          addLog(`B\uc0\u7887  qua tr\'f9ng BIB $\{bib\}`, true);\
+        \} else \{\
+          addLog(`Ghi $\{status\}: BIB $\{bib\} ($\{confidence\}%)`, status !== 'AUTO');\
+        \}\
+      \} catch (e) \{\
+        addLog('L\uc0\u7895 i g\u7917 i Sheets: ' + e.message, true);\
+      \} finally \{\
+        busyOcr = false;\
+      \}\
+    \}\
+\
+    function loop() \{\
+      if (!running) return;\
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);\
+\
+      const lineY = (Number(linePctEl.value) / 100) * canvas.height;\
+      ctx.strokeStyle = '#ef4444';\
+      ctx.lineWidth = 4;\
+      ctx.beginPath();\
+      ctx.moveTo(0, lineY);\
+      ctx.lineTo(canvas.width, lineY);\
+      ctx.stroke();\
+\
+      const boxes = detectMotionBoxes();\
+      if (boxes.length) lastBoxes = boxes;\
+\
+      ctx.strokeStyle = '#22c55e';\
+      ctx.lineWidth = 3;\
+      for (const b of lastBoxes) \{\
+        ctx.strokeRect(b.x, b.y, b.w, b.h);\
+      \}\
+\
+      const now = Date.now();\
+      if (boxes.length > 0 && !busyOcr && now - lastTriggerMs > 900) \{\
+        lastTriggerMs = now;\
+        processTrigger(boxes);\
+      \}\
+\
+      rafId = requestAnimationFrame(loop);\
+    \}\
+\
+    document.getElementById('btnStart').addEventListener('click', start);\
+    document.getElementById('btnStop').addEventListener('click', stop);\
+  </script>\
+</body>\
+</html>\
 }
-drawBand();
-
-function fmt(ms){const d=new Date(ms),p=(n,l=2)=>String(n).padStart(l,'0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(),3)}`}
-
-function beep(){try{const a=new (window.AudioContext||window.webkitAudioContext)();const o=a.createOscillator();
-  o.frequency.value=880;o.connect(a.destination);o.start();setTimeout(()=>{o.stop();a.close()},90)}catch(e){}}
-
-function render(){
-  $('count').textContent=records.length;
-  $('log').innerHTML=records.slice().reverse().map((r,i)=>{
-    const idx=records.length-i-1;
-    return `<tr><td>${idx+1}</td><td class="big">${r.bib}</td><td>${fmt(r.t)}</td><td>${r.conf?Math.round(r.conf):'-'}</td>
-    <td class="${r.sent?'sent':'pend'}">${r.sent?'✓':'…'}</td><td><button class="sec" onclick="del(${idx})">✕</button></td></tr>`}).join('');
-}
-window.del=i=>{records.splice(i,1);save();render()};
-
-function parseRange(){
-  const m=$('range').value.match(/^\s*(\d+)\s*-\s*(\d+)\s*$/); return m?[+m[1],+m[2]]:null}
-function parseLen(){const m=$('len').value.match(/^\s*(\d+)\s*-\s*(\d+)\s*$/); return m?[+m[1],+m[2]]:[1,6]}
-
-// ---- ghi nhận bib ----
-function addRecord(bib,t,conf){
-  if(records.some(r=>r.bib===bib)) return false;
-  records.push({bib,t,conf,sent:false}); save(); render(); beep(); flush(); return true;
-}
-function observe(bib,t,conf){
-  const known=records.find(r=>r.bib===bib);
-  if(known){ if(conf>(known.conf||0)){known.conf=conf;save();} return; }
-  const c=cand[bib]||(cand[bib]={hits:0,t,conf:0});
-  c.hits++; if(conf>c.conf) c.conf=conf; // t giữ lần đầu thấy
-  if(c.hits>=+$('need').value){ addRecord(bib,c.t,c.conf); delete cand[bib]; }
-}
-
-// ---- vòng quét ----
-async function loop(){
-  if(!running) return;
-  if(!busy && v.videoWidth){
-    busy=true;
-    try{
-      const t=Date.now();
-      const top=+$('top').value/100, h=Math.min(+$('hgt').value,100-+$('top').value)/100;
-      const sw=v.videoWidth, sy=v.videoHeight*top, sh=v.videoHeight*h;
-      const scale=Math.min(1,1400/sw);
-      cv.width=Math.round(sw*scale); cv.height=Math.round(sh*scale);
-      ctx.drawImage(v,0,sy,sw,sh,0,0,cv.width,cv.height);
-      // tăng tương phản (xám + kéo giãn)
-      const im=ctx.getImageData(0,0,cv.width,cv.height),d=im.data;
-      for(let i=0;i<d.length;i+=4){let g=.3*d[i]+.59*d[i+1]+.11*d[i+2];g=Math.max(0,Math.min(255,(g-110)*1.6+110));d[i]=d[i+1]=d[i+2]=g}
-      ctx.putImageData(im,0,0);
-      const {data}=await worker.recognize(cv);
-      const minC=+$('conf').value,[lmin,lmax]=parseLen(),rg=parseRange();
-      const seen=new Set();
-      (data.words||[]).forEach(w=>{
-        const s=(w.text||'').replace(/\D/g,'');
-        if(!s||s.length<lmin||s.length>lmax||w.confidence<minC) return;
-        const n=+s; if(rg&&(n<rg[0]||n>rg[1])) return;
-        const bib=String(n); if(seen.has(bib)) return; seen.add(bib);
-        observe(bib,t,w.confidence);
-      });
-      $('status').textContent=`Đang quét… ${seen.size} số trong khung • ${fmt(Date.now())}`;
-    }catch(e){$('status').textContent='Lỗi: '+e.message}
-    busy=false;
-  }
-  setTimeout(loop,60);
-}
-
-$('btnStart').onclick=async()=>{
-  try{
-    $('status').textContent='Đang bật camera & nạp OCR (lần đầu cần mạng)…';
-    if(!stream){
-      stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
-      v.srcObject=stream; await v.play();
-    }
-    if(!worker){
-      worker=await Tesseract.createWorker('eng');
-      await worker.setParameters({tessedit_char_whitelist:'0123456789',tessedit_pageseg_mode:'11'});
-    }
-    try{wake=await navigator.wakeLock.request('screen')}catch(e){}
-    running=true; loop();
-  }catch(e){$('status').textContent='Không bật được: '+e.message+' (cần HTTPS và cấp quyền camera)'}
-};
-$('btnStop').onclick=()=>{running=false;$('status').textContent='Đã dừng';try{wake&&wake.release()}catch(e){}};
-
-// ---- thủ công / xuất ----
-$('btnAdd').onclick=()=>{const b=($('manual').value||'').replace(/\D/g,'');if(!b)return;
-  addRecord(String(+b),Date.now(),0)||alert('Bib đã có'); $('manual').value=''};
-$('btnClear').onclick=()=>{if(confirm('Xóa toàn bộ danh sách?')){records=[];save();render()}};
-$('btnCsv').onclick=()=>{
-  const csv='bib,time,confidence\n'+records.map(r=>`${r.bib},${fmt(r.t)},${Math.round(r.conf||0)}`).join('\n');
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
-  a.download='bib_finish_'+Date.now()+'.csv';a.click()};
-
-// ---- gửi Google Sheet ----
-let sending=false;
-async function flush(){
-  const url=$('url').value.trim(); if(!url||sending) return;
-  const pending=records.filter(r=>!r.sent); if(!pending.length) return;
-  sending=true;
-  try{
-    await fetch(url,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain'},
-      body:JSON.stringify({device:$('dev').value,rows:pending.map(r=>({bib:r.bib,time:fmt(r.t),date:new Date(r.t).toLocaleDateString('vi-VN'),ts:r.t,conf:Math.round(r.conf||0)}))})});
-    pending.forEach(r=>r.sent=true); save(); render();
-  }catch(e){/* offline: giữ trong hàng đợi */}
-  sending=false;
-}
-$('btnSend').onclick=flush;
-setInterval(flush,8000);
-render();
-</script>
-</body>
-</html>
